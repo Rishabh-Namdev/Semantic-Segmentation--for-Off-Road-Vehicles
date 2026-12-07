@@ -1,7 +1,7 @@
-# Paths
-DATA_PATH: semantic-segmentation\data\yamaha_v0
-SAVE_MODEL_PATH: semantic-segmentation\runs\model_v0.1.pt # Comment this out to autoname models
-LOAD_MODEL_PATH: runs/mobilenetv3large_v1.50.pt
+# Paths (relative to the repository root)
+DATA_PATH: data/yamaha_v0              # Yamaha-CMU Off-Road dataset (contains train/ and valid/)
+SAVE_MODEL_PATH: runs/model_new.pt     # where train.py saves the trained model. Comment out to auto-name it
+LOAD_MODEL_PATH: runs/model_v0.1.pt    # model used by test.py (the included pretrained MobileNetV3 model)
 
 # Image resize variables
 IMG_HEIGHT: 544
@@ -12,5 +12,5 @@ NUM_EPOCHS: 80
 NUM_MASK_CHANNELS: 8
 BATCH_SIZE: 2
 LEARNING_RATE: 0.0004
-IS_INCEPTION: true
-BACKBONE: mobilenetv3large # mobilenetv3large, resnet50, resnet101
+IS_INCEPTION: true                     # also train the auxiliary head (aux loss weight 0.4)
+BACKBONE: mobilenetv3large             # mobilenetv3large, resnet50, resnet101
