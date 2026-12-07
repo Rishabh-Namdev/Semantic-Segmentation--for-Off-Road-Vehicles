@@ -1,6 +1,7 @@
 """ Utility file containing a variety of helper functions"""
 
 import glob
+import os
 import os.path as op
 
 import torch
@@ -34,25 +35,35 @@ def freeze_layers(model, start: int, stop: int) -> None:
                     parameter.requires_grad = False
 
 
-def mean_iou(outputs: torch.Tensor, labels: torch.Tensor) -> float:
-    """ Calculates the mean IoU (Jaccard index) between
-        two tensors. Shape expected to be same.
+def mean_iou(outputs: torch.Tensor, labels: torch.Tensor, num_classes: int = 8) -> torch.Tensor:
+    """ Calculates the mean IoU (Jaccard index) over classes between
+        predicted and ground-truth class maps. Shapes must match.
+
+        Classes that appear in neither the prediction nor the labels are ignored.
 
     Args:
         outputs: (torch.Tensor)
-            the output of a model
+            predicted class ids, e.g. argmax of the model output
         labels: (torch.Tensor)
-            the ground truth labels
+            ground-truth class ids
+        num_classes: (int)
+            number of classes
 
     Returns:
-        float
+        torch.Tensor (scalar)
     """
-    outputs = outputs.byte()
-    labels = labels.byte()
-    intersection = torch.logical_and(labels, outputs)
-    union = torch.logical_or(labels, outputs)
-    iou_score = torch.sum(intersection) / torch.sum(union)
-    return iou_score.mean()
+    ious = []
+    for cls in range(num_classes):
+        pred_c = outputs == cls
+        label_c = labels == cls
+        union = torch.logical_or(pred_c, label_c).sum()
+        if union == 0:
+            continue
+        intersection = torch.logical_and(pred_c, label_c).sum()
+        ious.append(intersection.float() / union.float())
+    if not ious:
+        return torch.tensor(0.0)
+    return torch.stack(ious).mean()
 
 
 def imshow(image: Image) -> None:
@@ -114,7 +125,7 @@ def create_cmu_yamaha_offroad_label_colormap() -> np.ndarray:
     return colormap
 
 
-def vis_segmentation(image: np.ndarray, seg_map: np.ndarray) -> None:
+def vis_segmentation(image: np.ndarray, seg_map: np.ndarray, show: bool = True) -> None:
     """ Visualizes input image, segmentation map and overlay view
         From https://github.com/tensorflow/models/tree/master/research/deeplab
 
@@ -123,6 +134,8 @@ def vis_segmentation(image: np.ndarray, seg_map: np.ndarray) -> None:
             the rgb image
         seg_map: (np.ndarray)
             the mask to overlay
+        show: (bool)
+            call plt.show() at the end (set False to save the figure instead)
 
     Returns:
         None
@@ -162,8 +175,9 @@ def vis_segmentation(image: np.ndarray, seg_map: np.ndarray) -> None:
     plt.yticks(range(len(unique_labels)), label_names[unique_labels])
     plt.xticks([], [])
     ax.tick_params(width=0.0)
-    plt.grid('off')
-    plt.show()
+    plt.grid(False)
+    if show:
+        plt.show()
 
 
 def draw_segmentation(image: np.ndarray, seg_map: np.ndarray) -> np.ndarray:
@@ -239,13 +253,11 @@ def vis_grid_4x3(model, data_path: str) -> None:
                               dark_green, sky])
     colors = (colors).numpy().astype("uint8")
     for i in range(4):
-        image_mask_pair = glob.glob(pair_directories[i] + '/*')
-        path1, path2 = image_mask_pair
-        mask = Image.open(path1)
+        mask = Image.open(glob.glob(op.join(pair_directories[i], '*.png'))[0])
         mask = np.array(mask.convert('RGB'))
-        image = Image.open(path2)
+        image = Image.open(glob.glob(op.join(pair_directories[i], '*.jpg'))[0]).convert('RGB')
         seg_map = run_inference(model, image)
-        seg_map.putpalette(colors)
+        seg_map.putpalette(colors.flatten().tolist())
         seg_map = seg_map.convert('RGB')
         seg_map = np.array(seg_map)
         images = images + [image, mask, seg_map]
@@ -290,8 +302,11 @@ def run_inference(model, image):
         output = model(input_batch)['out'][0]
     output_predictions = output.argmax(0)
     if isinstance(image, np.ndarray):
-        return Image.fromarray(output_predictions.byte().cpu().numpy()).resize((image.shape[1], image.shape[0]))
-    return Image.fromarray(output_predictions.byte().cpu().numpy()).resize(image.size)
+        size = (image.shape[1], image.shape[0])
+    else:
+        size = image.size
+    # NEAREST keeps the class ids intact (other filters would blend neighbouring labels)
+    return Image.fromarray(output_predictions.byte().cpu().numpy()).resize(size, Image.NEAREST)
 
 
 def save_video(frames: list, outfile_path: str) -> None:
@@ -304,7 +319,16 @@ def save_video(frames: list, outfile_path: str) -> None:
             Path to write the video to
     """
     h, w, *_ = frames[0].shape
-    outfile = cv2.VideoWriter(outfile_path, -1, 30, (w, h))
+    outfile = open_video_writer(outfile_path, w, h)
     for frame in frames:
         outfile.write(frame)
     outfile.release()
+
+
+def open_video_writer(outfile_path: str, width: int, height: int, fps: float = 30) -> cv2.VideoWriter:
+    """ Opens an .mp4 video writer (creates the output folder if needed) """
+    out_dir = op.dirname(outfile_path)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+    return cv2.VideoWriter(outfile_path, fourcc, fps, (width, height))
