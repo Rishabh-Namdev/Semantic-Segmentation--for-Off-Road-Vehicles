@@ -1,6 +1,7 @@
 """ YamahaCMU Dataloaders"""
 
 import glob
+import os
 from typing import Any, Callable, Optional
 
 import torch
@@ -40,10 +41,13 @@ class YamahaCMUDataset(VisionDataset):
         super().__init__(root, transforms)
         image_paths = []
         mask_paths = []
-        image_mask_pairs = glob.glob(root + '/*/')
+        image_mask_pairs = sorted(glob.glob(os.path.join(root, '*', '')))
+        if not image_mask_pairs:
+            raise FileNotFoundError(f"No samples found in '{root}'. Expected folders like "
+                                    f"'{root}/iid000008/rgb.jpg' + 'labels.png'. See README for the dataset.")
         for image_mask in image_mask_pairs:
-            image_paths.append(glob.glob(image_mask + '*.jpg')[0])
-            mask_paths.append(glob.glob(image_mask + '*.png')[0])
+            image_paths.append(glob.glob(os.path.join(image_mask, '*.jpg'))[0])
+            mask_paths.append(glob.glob(os.path.join(image_mask, '*.png'))[0])
         self.image_names = image_paths
         self.mask_names = mask_paths
 
@@ -78,7 +82,7 @@ class YamahaCMUDataset(VisionDataset):
         if self.resize:
             mask = cv2.resize(mask,
                               dsize=(self.image_width, self.image_height),
-                              interpolation=cv2.INTER_CUBIC)
+                              interpolation=cv2.INTER_NEAREST)  # keep label ids intact
         # remove void class (atv)
         if 0 in class_colors:
             class_colors = class_colors[1:]
@@ -93,19 +97,21 @@ class YamahaCMUDataset(VisionDataset):
         return sample
 
 
-def get_dataloader(data_path,data_dir: str, batch_size: int=2, resize_shape: tuple=None) -> torch.utils.data.DataLoader:
-    """ Creates a dataloader for the given dataset
+def get_dataloader(data_dir: str, batch_size: int = 2, resize_shape: tuple = None) -> dict:
+    """ Creates train/valid dataloaders for the Yamaha-CMU dataset
 
     Args:
         data_dir: (str)
-            the directory of the dataset
+            the dataset root, containing `train/` and `valid/` folders
         batch_size: (int=2)
             the batch size to use
+        resize_shape: (tuple, optional)
+            (height, width) to resize images and masks to
 
     Returns:
-        torch.utils.data.DataLoader
+        dict with 'train' and 'valid' torch.utils.data.DataLoader objects
     """
-    print("Loading data from:", data_path)
+    print("Loading data from:", data_dir)
     if resize_shape:
         preprocess = transforms.Compose([
             transforms.ToTensor(),
@@ -119,11 +125,13 @@ def get_dataloader(data_path,data_dir: str, batch_size: int=2, resize_shape: tup
         ])
 
     image_datasets = {
-        x: YamahaCMUDataset(data_dir + x, resize_shape, transforms=preprocess) for x in ['train', 'valid']
+        x: YamahaCMUDataset(os.path.join(data_dir, x), resize_shape, transforms=preprocess)
+        for x in ['train', 'valid']
     }
 
     dataloaders = {
-        x: torch.utils.data.DataLoader(image_datasets[x], batch_size=batch_size, drop_last=True)
+        x: torch.utils.data.DataLoader(image_datasets[x], batch_size=batch_size,
+                                       shuffle=(x == 'train'), drop_last=True)
         for x in ['train', 'valid']
     }
     return dataloaders
